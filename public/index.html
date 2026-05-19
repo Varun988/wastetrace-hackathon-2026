@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>WasteTrace Lite</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 30px;
+      background: #f5f7f6;
+    }
+
+    h1 {
+      color: #1f5f3f;
+    }
+
+    .card {
+      background: white;
+      padding: 20px;
+      margin-bottom: 25px;
+      border-radius: 10px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+      max-width: 650px;
+    }
+
+    input, select, button {
+      padding: 10px;
+      margin: 6px 0;
+      width: 100%;
+      box-sizing: border-box;
+    }
+
+    button {
+      background: #1f7a4d;
+      color: white;
+      border: none;
+      cursor: pointer;
+      border-radius: 5px;
+      font-weight: bold;
+    }
+
+    button:hover {
+      background: #145c39;
+    }
+
+    .secondary {
+      background: #2d6cdf;
+    }
+
+    .secondary:hover {
+      background: #1e4fa8;
+    }
+
+    img {
+      margin-top: 15px;
+      max-width: 180px;
+    }
+
+    pre {
+      background: #111;
+      color: #0f0;
+      padding: 15px;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+
+    #aiResult {
+      font-weight: bold;
+      color: #2d6cdf;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+
+<body>
+
+  <h1>WasteTrace Lite ♻️</h1>
+  <p>QR-based traceable waste flow network prototype</p>
+
+  <div class="card">
+    <h2>1. Create Waste Batch</h2>
+
+    <label>Waste Image</label>
+    <input id="wasteImage" type="file" accept="image/*">
+
+    <label>Waste Category</label>
+    <select id="category">
+      <option value="Plastic">Plastic</option>
+      <option value="Paper">Paper</option>
+      <option value="Metal">Metal</option>
+      <option value="Glass">Glass</option>
+      <option value="Organic">Organic</option>
+      <option value="Mixed">Mixed</option>
+    </select>
+
+    <button class="secondary" onclick="classifyWaste()">AI Classify Waste</button>
+    <p id="aiResult"></p>
+
+    <label>Weight (kg)</label>
+    <input id="weight" type="number" placeholder="Enter weight in kg">
+
+    <button onclick="createBatch()">Create Batch</button>
+
+    <h3 id="createResult"></h3>
+    <img id="qr" />
+  </div>
+
+  <div class="card">
+    <h2>2. Track / Update Batch</h2>
+
+    <label>Batch ID</label>
+    <input id="batchIdInput" placeholder="Example: B1779209003996">
+
+    <button class="secondary" onclick="getBatch()">Fetch Batch Details</button>
+
+    <div id="batchDetails"></div>
+
+    <button onclick="updateStatus('RECEIVED')">Mark Received</button>
+    <button onclick="updateStatus('SORTED')">Mark Sorted</button>
+    <button onclick="updateStatus('RECYCLED')">Mark Recycled</button>
+  </div>
+
+  <div class="card">
+    <h2>3. Waste Flow Dashboard</h2>
+
+    <button class="secondary" onclick="loadDashboard()">Refresh Dashboard</button>
+
+    <div id="dashboard"></div>
+  </div>
+
+  <script>
+    let currentBatchId = "";
+
+    async function classifyWaste() {
+      const imageInput = document.getElementById("wasteImage");
+      const formData = new FormData();
+
+      if (imageInput.files.length > 0) {
+        formData.append("image", imageInput.files[0]);
+      }
+
+      document.getElementById("aiResult").innerText = "Classifying waste image...";
+
+      const res = await fetch("/api/classify", {
+        method: "POST",
+        body: formData
+      });
+
+      const data = await res.json();
+
+      if (data.error) {
+        alert(data.error);
+        return;
+      }
+
+      document.getElementById("category").value = data.category;
+
+      const sourceLabel =
+        data.source === "hugging-face"
+          ? "Hugging Face AI"
+          : "Mock fallback";
+
+      document.getElementById("aiResult").innerText =
+        `AI Suggestion: ${data.category} (${Math.round(data.confidence * 100)}% confidence) | Source: ${sourceLabel} | Raw label: ${data.rawLabel}`;
+    }
+
+    async function createBatch() {
+      const category = document.getElementById("category").value;
+      const weight = Number(document.getElementById("weight").value);
+
+      if (!weight) {
+        alert("Please enter weight");
+        return;
+      }
+
+      const res = await fetch("/api/batch", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ category, weight })
+      });
+
+      const data = await res.json();
+
+      if (data.error) {
+        alert(data.error);
+        return;
+      }
+
+      currentBatchId = data.batchId;
+      document.getElementById("batchIdInput").value = data.batchId;
+
+      document.getElementById("createResult").innerText =
+        "Batch Created: " + data.batchId;
+
+      document.getElementById("qr").src = data.qrCode;
+
+      await loadDashboard();
+    }
+
+    async function getBatch() {
+      const batchId = document.getElementById("batchIdInput").value;
+
+      if (!batchId) {
+        alert("Please enter Batch ID");
+        return;
+      }
+
+      const res = await fetch("/api/batch/" + batchId);
+      const data = await res.json();
+
+      if (data.error) {
+        document.getElementById("batchDetails").innerHTML =
+          "<p style='color:red'>" + data.error + "</p>";
+        return;
+      }
+
+      currentBatchId = batchId;
+
+      document.getElementById("batchDetails").innerHTML =
+        "<h3>Batch Details</h3><pre>" +
+        JSON.stringify(data, null, 2) +
+        "</pre>";
+    }
+
+    async function updateStatus(status) {
+      const batchId = document.getElementById("batchIdInput").value;
+
+      if (!batchId) {
+        alert("Please enter Batch ID first");
+        return;
+      }
+
+      const res = await fetch("/api/batch/" + batchId + "/status", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ status })
+      });
+
+      const data = await res.json();
+
+      if (data.error) {
+        alert(data.error);
+        return;
+      }
+
+      await getBatch();
+      await loadDashboard();
+    }
+
+    async function loadDashboard() {
+      const res = await fetch("/api/dashboard");
+      const data = await res.json();
+
+      let categoryHtml = "";
+      for (const category in data.categories) {
+        categoryHtml += `<li>${category}: ${data.categories[category]} kg</li>`;
+      }
+
+      let statusHtml = "";
+      for (const status in data.statusCounts) {
+        statusHtml += `<li>${status}: ${data.statusCounts[status]} batch(es)</li>`;
+      }
+
+      document.getElementById("dashboard").innerHTML = `
+        <h3>Summary</h3>
+        <p><strong>Total Batches:</strong> ${data.total}</p>
+
+        <h4>Waste by Category</h4>
+        <ul>${categoryHtml || "<li>No data yet</li>"}</ul>
+
+        <h4>Batches by Status</h4>
+        <ul>${statusHtml || "<li>No data yet</li>"}</ul>
+      `;
+    }
+  </script>
+
+</body>
+</html>
